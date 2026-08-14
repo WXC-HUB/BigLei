@@ -5,24 +5,17 @@ signal changed
 signal game_finished(won: bool)
 
 enum GameState { READY, PLAYING, WON, LOST }
-enum BuriedType { NONE, DETECTOR, DRONE, SUPPLY, ROCKET, BOMB, DRILL, BARREL }
+enum BuriedType { NONE, MINE, DETECTOR, DRONE }
 
 const STARTING_DIGS := 8
 const BOSS_MAX_HP := 5000
 const ITEM_COUNTS := {
+	BuriedType.MINE: 8,
 	BuriedType.DETECTOR: 2,
 	BuriedType.DRONE: 2,
-	BuriedType.SUPPLY: 1,
-	BuriedType.ROCKET: 2,
-	BuriedType.BOMB: 2,
-	BuriedType.DRILL: 1,
-	BuriedType.BARREL: 1,
 }
 const ITEM_DAMAGE := {
-	BuriedType.ROCKET: 600,
-	BuriedType.BOMB: 450,
-	BuriedType.DRILL: 800,
-	BuriedType.BARREL: 1000,
+	BuriedType.MINE: 700,
 }
 
 var width: int
@@ -111,7 +104,7 @@ func _queue_player_dig(start: Vector2i) -> void:
 			continue
 		visited[coord] = true
 		var cell := cell_at(coord)
-		if cell.revealed or cell.buried_type != BuriedType.NONE:
+		if cell.revealed or cell.buried_type == BuriedType.MINE:
 			continue
 		_scheduled[coord] = true
 		coords.append(coord)
@@ -169,11 +162,8 @@ func _resolve_item_reveal(coord: Vector2i) -> void:
 			event_bus.enqueue(&"detector", {"coord": coord}, _resolve_detector.bind(coord))
 		BuriedType.DRONE:
 			_queue_drone(coord)
-		BuriedType.SUPPLY:
-			event_bus.enqueue(&"supply", {"coord": coord}, _resolve_supply)
-		BuriedType.ROCKET, BuriedType.BOMB, BuriedType.DRILL, BuriedType.BARREL:
-			var kind := _attack_kind(buried_type)
-			event_bus.enqueue(kind, {"coord": coord, "damage": ITEM_DAMAGE[buried_type]}, _resolve_attack.bind(buried_type))
+		BuriedType.MINE:
+			event_bus.enqueue(&"mine", {"coord": coord, "damage": ITEM_DAMAGE[buried_type]}, _resolve_attack.bind(buried_type))
 	changed.emit()
 
 func _resolve_detector(coord: Vector2i) -> void:
@@ -196,10 +186,6 @@ func _queue_drone(origin: Vector2i) -> void:
 func _resolve_drone(target: Vector2i) -> void:
 	last_event = "无人机：发现远处目标"
 	_queue_dig_area(target, 0, &"drone_dig")
-	changed.emit()
-
-func _resolve_supply() -> void:
-	last_event = "补给已收集：挖掘不限次数"
 	changed.emit()
 
 func _resolve_attack(buried_type: BuriedType) -> void:
@@ -236,7 +222,7 @@ func _calculate_adjacent_buried_counts() -> void:
 					if offset_x == 0 and offset_y == 0:
 						continue
 					var neighbor := coord + Vector2i(offset_x, offset_y)
-					if is_valid(neighbor) and cell_at(neighbor).buried_type != BuriedType.NONE:
+					if is_valid(neighbor) and cell_at(neighbor).buried_type == BuriedType.MINE:
 						count += 1
 			cell_at(coord).adjacent_buried = count
 
@@ -247,22 +233,11 @@ func _shuffle(values: Array[Vector2i]) -> void:
 		values[i] = values[swap_index]
 		values[swap_index] = temporary
 
-func _attack_kind(buried_type: BuriedType) -> StringName:
-	match buried_type:
-		BuriedType.ROCKET: return &"rocket"
-		BuriedType.BOMB: return &"bomb"
-		BuriedType.DRILL: return &"drill"
-		_: return &"barrel"
-
 func _item_name(buried_type: BuriedType) -> String:
 	match buried_type:
-		BuriedType.ROCKET: return "火箭"
-		BuriedType.BOMB: return "炸弹"
-		BuriedType.DRILL: return "钻头"
-		BuriedType.BARREL: return "炸药桶"
+		BuriedType.MINE: return "普通雷"
 		BuriedType.DETECTOR: return "探测器"
 		BuriedType.DRONE: return "无人机"
-		BuriedType.SUPPLY: return "补给"
 		_: return "道具"
 
 func _index(coord: Vector2i) -> int:

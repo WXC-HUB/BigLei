@@ -3,34 +3,35 @@ extends SceneTree
 var failures := 0
 
 func _init() -> void:
-	_test_distribution_has_seven_item_types_and_no_mines()
+	_test_distribution_has_three_item_types()
 	_test_numbered_click_reveals_one_cell()
 	_test_zero_region_floods_without_items()
-	_test_number_counts_all_nearby_items()
+	_test_zero_flood_reveals_auxiliary_items()
+	_test_number_counts_nearby_mines()
 	_test_neighboring_item_stays_covered()
 	_test_detector_can_reveal_and_trigger_item()
 	_test_drone_reveals_remote_cell()
-	_test_supply_refunds_dig()
-	_test_attack_damage()
+	_test_auxiliary_items_chain_reveal()
+	_test_mine_damage()
 	_test_boss_defeat()
 	_test_event_bus_order()
 	if failures == 0:
-		print("PASS: Boss finder rules 11/11")
+		print("PASS: Boss finder rules 12/12")
 	else:
 		push_error("FAIL: %d assertions" % failures)
 	quit(failures)
 
-func _test_distribution_has_seven_item_types_and_no_mines() -> void:
+func _test_distribution_has_three_item_types() -> void:
 	var model := _new_model(101)
-	_assert(MinefieldModel.ITEM_COUNTS.size() == 7, "exactly seven buried item types")
+	_assert(MinefieldModel.ITEM_COUNTS.size() == 3, "exactly three buried item types")
 	for buried_type in MinefieldModel.ITEM_COUNTS:
 		_assert(_count_type(model, buried_type) == MinefieldModel.ITEM_COUNTS[buried_type], "configured item count")
-	_assert(model.cells.all(func(cell): return not cell.has("mine") and not cell.has("flagged")), "ordinary mines remain removed")
+	_assert(_count_type(model, MinefieldModel.BuriedType.MINE) > 0, "ordinary mines are placed")
 
 func _test_numbered_click_reveals_one_cell() -> void:
 	var model := _new_model(102)
 	_clear_items(model)
-	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.ROCKET
+	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.MINE
 	model._calculate_adjacent_buried_counts()
 	model.reveal_cell(Vector2i(4, 4))
 	_assert(_revealed_count(model) == 1, "numbered click reveals exactly one cell")
@@ -39,25 +40,35 @@ func _test_numbered_click_reveals_one_cell() -> void:
 func _test_zero_region_floods_without_items() -> void:
 	var model := _new_model(122)
 	_clear_items(model)
-	model.cell_at(Vector2i(0, 0)).buried_type = MinefieldModel.BuriedType.BOMB
+	model.cell_at(Vector2i(0, 0)).buried_type = MinefieldModel.BuriedType.MINE
 	model._calculate_adjacent_buried_counts()
 	model.reveal_cell(Vector2i(8, 8))
 	_assert(_revealed_count(model) > 1, "zero region reveals a connected area")
-	_assert(not model.cell_at(Vector2i(0, 0)).revealed, "flood reveal never opens buried items")
+	_assert(not model.cell_at(Vector2i(0, 0)).revealed, "flood reveal never opens normal mines")
 
-func _test_number_counts_all_nearby_items() -> void:
+func _test_zero_flood_reveals_auxiliary_items() -> void:
+	var model := _new_model(123)
+	_clear_items(model)
+	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.DETECTOR
+	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.DRONE
+	model._calculate_adjacent_buried_counts()
+	model.reveal_cell(Vector2i(8, 8))
+	_assert(model.cell_at(Vector2i(4, 4)).revealed, "zero flood reveals detectors")
+	_assert(model.cell_at(Vector2i(5, 4)).revealed, "zero flood reveals drones")
+
+func _test_number_counts_nearby_mines() -> void:
 	var model := _new_model(103)
 	_clear_items(model)
-	model.cell_at(Vector2i(3, 3)).buried_type = MinefieldModel.BuriedType.ROCKET
+	model.cell_at(Vector2i(3, 3)).buried_type = MinefieldModel.BuriedType.MINE
 	model.cell_at(Vector2i(4, 3)).buried_type = MinefieldModel.BuriedType.DETECTOR
-	model.cell_at(Vector2i(5, 5)).buried_type = MinefieldModel.BuriedType.SUPPLY
+	model.cell_at(Vector2i(5, 5)).buried_type = MinefieldModel.BuriedType.DRONE
 	model._calculate_adjacent_buried_counts()
-	_assert(model.cell_at(Vector2i(4, 4)).adjacent_buried == 3, "number counts every nearby buried item type")
+	_assert(model.cell_at(Vector2i(4, 4)).adjacent_buried == 1, "number counts only nearby mines")
 
 func _test_neighboring_item_stays_covered() -> void:
 	var model := _new_model(104)
 	_clear_items(model)
-	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.ROCKET
+	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.MINE
 	model._calculate_adjacent_buried_counts()
 	model.reveal_cell(Vector2i(4, 4))
 	_assert(not model.cell_at(Vector2i(5, 4)).revealed, "nearby buried item is not automatically revealed")
@@ -66,11 +77,11 @@ func _test_detector_can_reveal_and_trigger_item() -> void:
 	var model := _new_model(105)
 	_clear_items(model)
 	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.DETECTOR
-	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.ROCKET
+	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.MINE
 	model._calculate_adjacent_buried_counts()
 	model.reveal_cell(Vector2i(4, 4))
 	_assert(model.cell_at(Vector2i(5, 4)).revealed, "detector reveals neighboring buried item")
-	_assert(model.boss_hp == MinefieldModel.BOSS_MAX_HP - MinefieldModel.ITEM_DAMAGE[MinefieldModel.BuriedType.ROCKET], "detector-revealed item triggers its effect")
+	_assert(model.boss_hp == MinefieldModel.BOSS_MAX_HP - MinefieldModel.ITEM_DAMAGE[MinefieldModel.BuriedType.MINE], "detector-revealed mine damages the boss")
 
 func _test_drone_reveals_remote_cell() -> void:
 	var model := _new_model(106)
@@ -79,27 +90,28 @@ func _test_drone_reveals_remote_cell() -> void:
 	model.reveal_cell(Vector2i(4, 4))
 	_assert(_revealed_count(model) == 2, "drone adds one remote reveal")
 
-func _test_supply_refunds_dig() -> void:
+func _test_auxiliary_items_chain_reveal() -> void:
 	var model := _new_model(107)
 	_clear_items(model)
-	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.SUPPLY
+	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.DETECTOR
+	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.DRONE
+	model.cell_at(Vector2i(3, 3)).buried_type = MinefieldModel.BuriedType.MINE
 	model.reveal_cell(Vector2i(4, 4))
-	_assert(model.digs_remaining == MinefieldModel.STARTING_DIGS, "supply does not change unlimited digging")
-	_assert(model.found_count(MinefieldModel.BuriedType.SUPPLY) == 1, "supply is still collected")
+	_assert(model.cell_at(Vector2i(5, 4)).revealed, "detector chains into nearby drone")
+	_assert(model.cell_at(Vector2i(3, 3)).revealed, "detector opens every cell in its 3x3 area, including mines")
 
-func _test_attack_damage() -> void:
-	for buried_type in MinefieldModel.ITEM_DAMAGE:
-		var model := _new_model(108 + buried_type)
-		_clear_items(model)
-		model.cell_at(Vector2i(4, 4)).buried_type = buried_type
-		model.reveal_cell(Vector2i(4, 4))
-		_assert(model.boss_hp == MinefieldModel.BOSS_MAX_HP - MinefieldModel.ITEM_DAMAGE[buried_type], "attack item applies configured damage")
+func _test_mine_damage() -> void:
+	var model := _new_model(108)
+	_clear_items(model)
+	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.MINE
+	model.reveal_cell(Vector2i(4, 4))
+	_assert(model.boss_hp == MinefieldModel.BOSS_MAX_HP - MinefieldModel.ITEM_DAMAGE[MinefieldModel.BuriedType.MINE], "ordinary mine damages the boss")
 
 func _test_boss_defeat() -> void:
 	var model := _new_model(120)
 	_clear_items(model)
-	model.boss_hp = MinefieldModel.ITEM_DAMAGE[MinefieldModel.BuriedType.ROCKET]
-	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.ROCKET
+	model.boss_hp = MinefieldModel.ITEM_DAMAGE[MinefieldModel.BuriedType.MINE]
+	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.MINE
 	model.reveal_cell(Vector2i(4, 4))
 	_assert(model.state == MinefieldModel.GameState.WON and model.boss_hp == 0, "zero boss hp wins")
 

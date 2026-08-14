@@ -2,22 +2,14 @@ extends Node3D
 
 const BOARD_SIZE := 9
 const ITEM_ORDER := [
-	MinefieldModel.BuriedType.ROCKET,
-	MinefieldModel.BuriedType.BOMB,
-	MinefieldModel.BuriedType.DRILL,
-	MinefieldModel.BuriedType.BARREL,
+	MinefieldModel.BuriedType.MINE,
 	MinefieldModel.BuriedType.DETECTOR,
 	MinefieldModel.BuriedType.DRONE,
-	MinefieldModel.BuriedType.SUPPLY,
 ]
 const ITEM_SHORT := {
-	MinefieldModel.BuriedType.ROCKET: "火箭 ▲",
-	MinefieldModel.BuriedType.BOMB: "炸弹 ●",
-	MinefieldModel.BuriedType.DRILL: "钻头 ▼",
-	MinefieldModel.BuriedType.BARREL: "炸药 ▣",
+	MinefieldModel.BuriedType.MINE: "普通雷 ●",
 	MinefieldModel.BuriedType.DETECTOR: "探测 ◎",
 	MinefieldModel.BuriedType.DRONE: "无人机 ◆",
-	MinefieldModel.BuriedType.SUPPLY: "补给",
 }
 
 var model: MinefieldModel
@@ -264,8 +256,7 @@ func _play_resolution_event(event: Dictionary) -> void:
 			if view: await view.play_flip(0.0, 0.1)
 		&"detector": await _play_detector_pulse(payload.coord)
 		&"drone": await _play_drone_flight(payload.coord, payload.target)
-		&"supply": await _play_supply(payload.coord)
-		&"rocket", &"bomb", &"drill", &"barrel": await _play_attack(kind, payload.coord)
+		&"mine": await _play_attack(payload.coord)
 		_: await get_tree().process_frame
 
 func _play_batch(origin: Vector2i, coords: Array) -> void:
@@ -279,9 +270,9 @@ func _play_batch(origin: Vector2i, coords: Array) -> void:
 		if view: view.play_flip(delay, 0.1)
 	await get_tree().create_timer(max_delay + 0.12).timeout
 
-func _play_attack(kind: StringName, coord: Vector2i) -> void:
-	var colors := {&"rocket": Color("#ff6145"), &"bomb": Color("#29272c"), &"drill": Color("#57a7d2"), &"barrel": Color("#f09a39")}
-	var projectile := _make_particle(colors[kind], 0.18 if kind != &"barrel" else 0.28)
+func _play_attack(coord: Vector2i) -> void:
+	var color := Color("#29272c")
+	var projectile := _make_particle(color, 0.22)
 	projectile.position = _cell_world_position(coord) + Vector3.UP * 0.5
 	effects_root.add_child(projectile)
 	var target := boss_sprite.global_position + Vector3(0.0, 0.2, 0.25)
@@ -291,7 +282,7 @@ func _play_attack(kind: StringName, coord: Vector2i) -> void:
 	tween.tween_property(projectile, "scale", Vector3(1.8, 1.8, 1.8), 0.48)
 	await tween.finished
 	projectile.queue_free()
-	await _play_boss_hit(colors[kind])
+	await _play_boss_hit(color)
 
 func _play_boss_hit(color: Color) -> void:
 	var origin := boss_sprite.global_position + Vector3(0.0, 0.2, 0.25)
@@ -343,17 +334,6 @@ func _play_drone_flight(from: Vector2i, target: Vector2i) -> void:
 		tween.tween_property(mote, "position", finish, 0.3)
 		tween.finished.connect(mote.queue_free)
 	await get_tree().create_timer(0.52).timeout
-
-func _play_supply(coord: Vector2i) -> void:
-	var origin := _cell_world_position(coord)
-	for i in 8:
-		var mote := _make_particle(Color("#72efa0"), 0.1)
-		mote.position = origin + Vector3((i % 3 - 1) * 0.15, 0.2, (i / 3 - 1) * 0.15)
-		effects_root.add_child(mote)
-		var tween := create_tween()
-		tween.tween_property(mote, "position:y", mote.position.y + 1.0, 0.38)
-		tween.finished.connect(mote.queue_free)
-	await get_tree().create_timer(0.42).timeout
 
 func _cell_world_position(coord: Vector2i) -> Vector3:
 	var view: CellView = cell_views.get(coord)

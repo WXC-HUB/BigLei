@@ -14,22 +14,14 @@ const COVERED := Color("#5c5a52")
 const HOVERED := Color("#887b62")
 const REVEALED := Color("#817765")
 const COLORS := {
+	MinefieldModel.BuriedType.MINE: Color("#34333a"),
 	MinefieldModel.BuriedType.DETECTOR: Color("#48a9c5"),
 	MinefieldModel.BuriedType.DRONE: Color("#8671c9"),
-	MinefieldModel.BuriedType.SUPPLY: Color("#5ea66d"),
-	MinefieldModel.BuriedType.ROCKET: Color("#d8553d"),
-	MinefieldModel.BuriedType.BOMB: Color("#34333a"),
-	MinefieldModel.BuriedType.DRILL: Color("#4b83a6"),
-	MinefieldModel.BuriedType.BARREL: Color("#b84a35"),
 }
 const ITEM_TEXTURES := {
+	MinefieldModel.BuriedType.MINE: preload("res://assets/art/items/bomb.png"),
 	MinefieldModel.BuriedType.DETECTOR: preload("res://assets/art/items/detector.png"),
 	MinefieldModel.BuriedType.DRONE: preload("res://assets/art/items/drone.png"),
-	MinefieldModel.BuriedType.SUPPLY: preload("res://assets/art/items/supply.png"),
-	MinefieldModel.BuriedType.ROCKET: preload("res://assets/art/items/rocket.png"),
-	MinefieldModel.BuriedType.BOMB: preload("res://assets/art/items/bomb.png"),
-	MinefieldModel.BuriedType.DRILL: preload("res://assets/art/items/drill.png"),
-	MinefieldModel.BuriedType.BARREL: preload("res://assets/art/items/barrel.png"),
 }
 const NUMBER_COLORS := [Color.WHITE, Color("#3f84d8"), Color("#42a66a"), Color("#d15b4d"), Color("#8c62c7"), Color("#d69c3c"), Color("#d34f85"), Color("#3ba8a1"), Color("#252525")]
 

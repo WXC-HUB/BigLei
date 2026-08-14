@@ -8,13 +8,14 @@ func _init() -> void:
 	_test_right_click_mine_hurts_boss()
 	_test_safe_flag_does_not_hurt_boss()
 	_test_moving_mine_updates_numbers()
+	_test_flags_and_chords_do_not_move_mines()
 	_test_revealed_tools_auto_activate()
 	_test_consumed_reveal_sequence_does_not_replay()
 	_test_chord_counts_revealed_mines()
 	_test_unique_chord_auto_flags()
 	_test_event_bus_order()
 	if failures == 0:
-		print("PASS: 2D minesweeper rules 10/10")
+		print("PASS: 2D minesweeper rules 11/11")
 	else:
 		push_error("FAIL: %d assertions" % failures)
 	quit(failures)
@@ -49,13 +50,23 @@ func _test_moving_mine_updates_numbers() -> void:
 	var model := _empty_model(106)
 	model.cell_at(Vector2i(0, 0)).buried_type = MinefieldModel.BuriedType.MOVING_MINE
 	model._calculate_adjacent_buried_counts()
-	var before: int = model.cell_at(Vector2i(1, 1)).adjacent_buried
+	model.reveal_cell(Vector2i(1, 1))
+	_assert(model.cell_at(Vector2i(0, 0)).buried_type == MinefieldModel.BuriedType.NONE and _count_type(model, MinefieldModel.BuriedType.MOVING_MINE) == 1, "left reveal moves a moving mine")
+
+func _test_flags_and_chords_do_not_move_mines() -> void:
+	var model := _empty_model(107)
+	var moving_coord := Vector2i(0, 0)
+	model.cell_at(moving_coord).buried_type = MinefieldModel.BuriedType.MOVING_MINE
+	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.MINE
+	model._calculate_adjacent_buried_counts()
 	model.flag_cell(Vector2i(8, 8))
-	var after: int = model.cell_at(Vector2i(1, 1)).adjacent_buried
-	_assert(before != after, "moving mine refreshes opened-number data")
+	_assert(model.cell_at(moving_coord).buried_type == MinefieldModel.BuriedType.MOVING_MINE, "right flag does not move mines")
+	model.cell_at(Vector2i(4, 4)).revealed = true
+	model.inspect_cell(Vector2i(4, 4))
+	_assert(model.cell_at(moving_coord).buried_type == MinefieldModel.BuriedType.MOVING_MINE, "chord inference does not move mines")
 
 func _test_revealed_tools_auto_activate() -> void:
-	var model := _empty_model(107)
+	var model := _empty_model(108)
 	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.DETECTOR
 	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.MINE
 	model._calculate_adjacent_buried_counts()
@@ -63,7 +74,7 @@ func _test_revealed_tools_auto_activate() -> void:
 	_assert(model.cell_at(Vector2i(5, 4)).revealed, "detector automatically resolves its 3x3 area")
 
 func _test_consumed_reveal_sequence_does_not_replay() -> void:
-	var model := _empty_model(108)
+	var model := _empty_model(109)
 	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.MINE
 	model._calculate_adjacent_buried_counts()
 	var counter := {"value": 0}
@@ -73,7 +84,7 @@ func _test_consumed_reveal_sequence_does_not_replay() -> void:
 	_assert(counter.value == 1, "number refresh does not replay old reveal animation")
 
 func _test_chord_counts_revealed_mines() -> void:
-	var model := _empty_model(109)
+	var model := _empty_model(110)
 	var center := Vector2i(4, 4)
 	var revealed_mine := Vector2i(3, 4)
 	var hidden_mine := Vector2i(5, 4)
@@ -90,7 +101,7 @@ func _test_chord_counts_revealed_mines() -> void:
 	_assert(candidates.size() == 2 and not model.cell_at(hidden_mine).flagged and not model.cell_at(hidden_safe).flagged, "revealed mine is subtracted before evaluating a non-unique chord")
 
 func _test_unique_chord_auto_flags() -> void:
-	var model := _empty_model(111)
+	var model := _empty_model(112)
 	model.cell_at(Vector2i(4, 4)).revealed = true
 	model.cell_at(Vector2i(4, 4)).adjacent_buried = 1
 	for neighbor in model._neighbors(Vector2i(4, 4)):

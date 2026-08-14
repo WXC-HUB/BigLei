@@ -82,7 +82,7 @@ func reveal_cell(coord: Vector2i) -> bool:
 		_reveal_mine(coord)
 	else:
 		_reveal_safe_area(coord)
-	_finish_turn()
+	_finish_turn(true)
 	return true
 
 func flag_cell(coord: Vector2i, advance_turn := true) -> bool:
@@ -102,7 +102,7 @@ func flag_cell(coord: Vector2i, advance_turn := true) -> bool:
 	else:
 		last_event = "已取消标记"
 	if advance_turn:
-		_finish_turn()
+		_finish_turn(false)
 	else:
 		changed.emit()
 	return true
@@ -126,7 +126,7 @@ func inspect_cell(coord: Vector2i) -> Array[Vector2i]:
 		for candidate in candidates:
 			flag_cell(candidate, false)
 		last_event = "唯一解：已自动标记%d格" % candidates.size()
-	_finish_turn()
+	_finish_turn(false)
 	return candidates
 
 func _reveal_safe_area(start: Vector2i) -> void:
@@ -181,9 +181,10 @@ func _reveal_mine(coord: Vector2i) -> void:
 	last_event = "%s爆炸！玩家 -1 HP" % _item_name(cell.buried_type)
 	effect_triggered.emit(&"player_hit", coord, coord)
 
-func _finish_turn() -> void:
-	_move_one_mine()
-	_calculate_adjacent_buried_counts()
+func _finish_turn(move_mines := false) -> void:
+	if move_mines:
+		_move_one_mine()
+		_calculate_adjacent_buried_counts()
 	if boss_hp <= 0:
 		state = GameState.WON
 		game_finished.emit(true)

@@ -1,6 +1,7 @@
 extends Node3D
 
 const BOARD_SIZE := 9
+const UI_FONT: FontFile = preload("res://assets/fonts/NotoSansSC-Variable.ttf")
 const ITEM_ORDER := [
 	MinefieldModel.BuriedType.MINE,
 	MinefieldModel.BuriedType.DETECTOR,
@@ -25,6 +26,7 @@ var item_labels: Dictionary = {}
 var boss_sprite: Sprite3D
 
 func _ready() -> void:
+	ThemeDB.fallback_font = UI_FONT
 	_build_background()
 	event_bus = MinefieldEventBus.new()
 	event_bus.name = "MinefieldEventBus"

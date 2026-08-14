@@ -114,14 +114,14 @@ func inspect_cell(coord: Vector2i) -> Array[Vector2i]:
 	if cell.buried_type != BuriedType.NONE or cell.adjacent_buried <= 0:
 		return []
 	var candidates: Array[Vector2i] = []
-	var marked := 0
+	var confirmed_mines := 0
 	for neighbor in _neighbors(coord):
 		var nearby := cell_at(neighbor)
-		if nearby.flagged:
-			marked += 1
+		if nearby.flagged or (nearby.revealed and _is_mine(nearby.buried_type)):
+			confirmed_mines += 1
 		elif not nearby.revealed:
 			candidates.append(neighbor)
-	var needed: int = cell.adjacent_buried - marked
+	var needed: int = cell.adjacent_buried - confirmed_mines
 	if needed > 0 and needed == candidates.size():
 		for candidate in candidates:
 			flag_cell(candidate, false)

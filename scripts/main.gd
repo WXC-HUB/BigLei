@@ -1,39 +1,29 @@
-extends Node3D
+extends Control
 
 const BOARD_SIZE := 9
 const UI_FONT: FontFile = preload("res://assets/fonts/NotoSansSC-Variable.ttf")
-const ITEM_ORDER := [
-	MinefieldModel.BuriedType.MINE,
-	MinefieldModel.BuriedType.DETECTOR,
-	MinefieldModel.BuriedType.DRONE,
-]
-const ITEM_SHORT := {
-	MinefieldModel.BuriedType.MINE: "普通雷 ●",
-	MinefieldModel.BuriedType.DETECTOR: "探测 ◎",
-	MinefieldModel.BuriedType.DRONE: "无人机 ◆",
-}
-
+const Cell2DScript = preload("res://scripts/cell_2d.gd")
 var model: MinefieldModel
-var event_bus: MinefieldEventBus
 var cell_views: Dictionary = {}
-var minefield_root: Node3D
-var effects_root: Node3D
+var highlighted: Array[Vector2i] = []
 var boss_health_bar: ProgressBar
 var boss_health_label: Label
-var digs_label: Label
+var player_health_bar: ProgressBar
+var player_health_label: Label
 var status_label: Label
-var item_labels: Dictionary = {}
-var boss_sprite: Sprite3D
+var board: GridContainer
+var effects_layer: Control
+var resolving := false
+var queued_reveal_effects: Dictionary = {}
 
 func _ready() -> void:
 	ThemeDB.fallback_font = UI_FONT
-	_build_background()
-	event_bus = MinefieldEventBus.new()
-	event_bus.name = "MinefieldEventBus"
-	add_child(event_bus)
-	event_bus.event_started.connect(_on_resolution_event)
-	_build_world()
-	_build_hud()
+	_build_ui()
+	model = MinefieldModel.new(BOARD_SIZE, BOARD_SIZE)
+	model.changed.connect(_refresh_board)
+	model.game_finished.connect(_on_game_finished)
+	model.effect_triggered.connect(_on_effect_triggered)
+	model.reveal_sequence_requested.connect(_on_reveal_sequence_requested)
 	start_new_game()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -41,333 +31,290 @@ func _unhandled_input(event: InputEvent) -> void:
 		start_new_game()
 
 func start_new_game() -> void:
-	if model == null:
-		model = MinefieldModel.new(BOARD_SIZE, BOARD_SIZE)
-		model.set_event_bus(event_bus)
-		model.changed.connect(_refresh_board)
-		model.game_finished.connect(_on_game_finished)
-	else:
-		model.reset()
-	for child in minefield_root.get_children(): child.queue_free()
-	for child in effects_root.get_children(): child.queue_free()
-	cell_views.clear()
+	model.reset()
+	highlighted.clear()
+	queued_reveal_effects.clear()
+	_refresh_board()
+	status_label.text = "左键翻开；右键标雷攻击 Boss；双键按数字格推理。"
+	status_label.modulate = Color("#f7e1ae")
+
+func _build_ui() -> void:
+	var background := TextureRect.new()
+	background.texture = preload("res://assets/art/boss_stage.png")
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	background.modulate = Color(1, 1, 1, 0.78)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(background)
+	var veil := ColorRect.new()
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	veil.color = Color("#17231a44")
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(veil)
+	var boss_art := TextureRect.new()
+	boss_art.texture = preload("res://assets/art/jade_boss_outlined.png")
+	boss_art.position = Vector2(560, 24)
+	boss_art.size = Vector2(220, 220)
+	boss_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	boss_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	boss_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(boss_art)
+	var player_art := TextureRect.new()
+	player_art.texture = preload("res://assets/art/player_gardener.png")
+	player_art.position = Vector2(330, 990)
+	player_art.size = Vector2(170, 170)
+	player_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	player_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	player_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(player_art)
+	var layout := VBoxContainer.new()
+	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 28)
+	layout.add_theme_constant_override("separation", 14)
+	add_child(layout)
+	effects_layer = Control.new()
+	effects_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	effects_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(effects_layer)
+
+	var title := Label.new()
+	title.text = "玉面扫雷王 · 2D 对局"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 32)
+	title.modulate = Color("#f4d89a")
+	layout.add_child(title)
+
+	var health_row := HBoxContainer.new()
+	health_row.add_theme_constant_override("separation", 8)
+	health_row.custom_minimum_size.y = 30
+	layout.add_child(health_row)
+	var player_title := _health_title("玩家")
+	health_row.add_child(player_title)
+	player_health_bar = _compact_health_bar(Color("#52ca7b"))
+	health_row.add_child(player_health_bar)
+	player_health_label = _health_value()
+	health_row.add_child(player_health_label)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	health_row.add_child(spacer)
+	var boss_title := _health_title("Boss")
+	health_row.add_child(boss_title)
+	boss_health_bar = _compact_health_bar(Color("#d84e4a"))
+	boss_health_bar.custom_minimum_size.x = 210
+	health_row.add_child(boss_health_bar)
+	boss_health_label = _health_value()
+	health_row.add_child(boss_health_label)
+
+	status_label = Label.new()
+	status_label.custom_minimum_size.y = 42
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_label.add_theme_font_size_override("font_size", 18)
+	layout.add_child(status_label)
+
+	var board_holder := CenterContainer.new()
+	board_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(board_holder)
+	board = GridContainer.new()
+	board.columns = BOARD_SIZE
+	board.add_theme_constant_override("h_separation", 4)
+	board.add_theme_constant_override("v_separation", 4)
+	board_holder.add_child(board)
 	for y in BOARD_SIZE:
 		for x in BOARD_SIZE:
 			var coord := Vector2i(x, y)
-			var view := CellView.new()
+			var view = Cell2DScript.new()
 			view.setup(coord)
-			view.position = Vector3(x - 4.0, 0.2, y - 4.0)
-			view.cell_input.connect(_on_cell_input)
-			minefield_root.add_child(view)
+			view.left_clicked.connect(_on_left_clicked)
+			view.right_clicked.connect(_on_right_clicked)
+			view.chord_clicked.connect(_on_chord_clicked)
+			view.chord_released.connect(_on_chord_released)
+			board.add_child(view)
 			cell_views[coord] = view
-	status_label.text = "点击棋盘，挖出武器攻击玉面王！"
-	status_label.modulate = Color("#f7e1ae")
-	_refresh_board()
 
-func reveal_cell(coord: Vector2i) -> void:
+func _on_left_clicked(coord: Vector2i) -> void:
+	if resolving:
+		return
+	highlighted.clear()
 	model.reveal_cell(coord)
 
-func _on_cell_input(coord: Vector2i) -> void:
-	if not event_bus.is_busy():
-		reveal_cell(coord)
+func _on_right_clicked(coord: Vector2i) -> void:
+	if resolving:
+		return
+	highlighted.clear()
+	model.flag_cell(coord)
+
+func _on_chord_clicked(coord: Vector2i) -> void:
+	if resolving:
+		return
+	highlighted = model.inspect_cell(coord)
+	if highlighted.is_empty():
+		status_label.text = "没有可确定的潜在雷区。"
+	else:
+		status_label.text = "已高亮%d个候选格；唯一解时自动标记。" % highlighted.size()
+	_refresh_board()
+
+func _on_chord_released(_coord: Vector2i) -> void:
+	highlighted.clear()
+	_refresh_board()
+
+func _on_reveal_sequence_requested(coords: Array[Vector2i]) -> void:
+	if coords.is_empty():
+		return
+	resolving = true
+	for coord in coords:
+		var view: Cell2D = cell_views.get(coord)
+		if view:
+			view.force_covered = true
+	for coord in coords:
+		var view: Cell2D = cell_views.get(coord)
+		if view:
+			view.force_covered = false
+			view.refresh(model.cell_at(coord), highlighted.has(coord), false)
+			await view.play_reveal()
+			for value in queued_reveal_effects.get(coord, []):
+				var effect_event: Dictionary = value
+				await _play_effect(effect_event.kind, coord, effect_event.target)
+			queued_reveal_effects.erase(coord)
+			await get_tree().create_timer(0.01).timeout
+	resolving = false
 
 func _refresh_board() -> void:
+	if model == null:
+		return
 	var game_over := model.state == MinefieldModel.GameState.WON or model.state == MinefieldModel.GameState.LOST
 	for coord in cell_views:
-		cell_views[coord].update_from(model.cell_at(coord), game_over)
+		cell_views[coord].refresh(model.cell_at(coord), highlighted.has(coord), game_over)
+	player_health_bar.max_value = MinefieldModel.PLAYER_MAX_HP
+	player_health_bar.value = model.player_hp
+	player_health_label.text = "%d / %d" % [model.player_hp, MinefieldModel.PLAYER_MAX_HP]
+	boss_health_bar.max_value = MinefieldModel.BOSS_MAX_HP
 	boss_health_bar.value = model.boss_hp
 	boss_health_label.text = "%d / %d" % [model.boss_hp, MinefieldModel.BOSS_MAX_HP]
-	digs_label.text = "⛏  无限挖掘"
-	for buried_type in ITEM_ORDER:
-		item_labels[buried_type].text = "%s  ×%d" % [ITEM_SHORT[buried_type], model.found_count(buried_type)]
 	if model.state == MinefieldModel.GameState.PLAYING and not model.last_event.is_empty():
 		status_label.text = model.last_event
 
 func _on_game_finished(won: bool) -> void:
-	status_label.text = "玉面王败退！" if won else "铁铲用尽，玉面王逃走了"
+	status_label.text = "玉面王败退！" if won else "生命耗尽，玉面王逃走了。"
 	status_label.modulate = Color("#8cf2a8") if won else Color("#ff8a87")
+func _on_effect_triggered(kind: StringName, origin: Vector2i, target: Vector2i) -> void:
+	if kind != &"boss_hit":
+		var pending: Array = queued_reveal_effects.get(origin, [])
+		pending.append({"kind": kind, "target": target})
+		queued_reveal_effects[origin] = pending
+		return
+	_play_effect(kind, origin, target)
 
-func _build_background() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = -10
-	layer.name = "BossBackdrop"
-	add_child(layer)
-	var background := ColorRect.new()
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.color = Color("#17151f")
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(background)
-	var spotlight := Polygon2D.new()
-	spotlight.polygon = PackedVector2Array([Vector2(305, 0), Vector2(595, 0), Vector2(760, 780), Vector2(140, 780)])
-	spotlight.color = Color("#c8ad7330")
-	layer.add_child(spotlight)
-	for side in [-1, 1]:
-		var curtain := Polygon2D.new()
-		curtain.polygon = PackedVector2Array([
-			Vector2(0 if side < 0 else 900, 0),
-			Vector2(185 if side < 0 else 715, 0),
-			Vector2(105 if side < 0 else 795, 720),
-			Vector2(0 if side < 0 else 900, 815),
-		])
-		curtain.color = Color("#4a1723")
-		layer.add_child(curtain)
-
-func _build_world() -> void:
-	var environment := WorldEnvironment.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_CANVAS
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#fff0d1")
-	env.ambient_light_energy = 0.72
-	environment.environment = env
-	add_child(environment)
-	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-58, -32, 0)
-	light.light_energy = 0.9
-	light.shadow_enabled = true
-	add_child(light)
-	var camera := Camera3D.new()
-	camera.name = "GameCamera"
-	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-	camera.fov = 45.0
-	camera.v_offset = 1.2
-	camera.position = Vector3(0.0, 11.0, 21.0)
-	camera.look_at_from_position(camera.position, Vector3.ZERO, Vector3.UP)
-	add_child(camera)
-	boss_sprite = Sprite3D.new()
-	boss_sprite.name = "JadeBoss"
-	boss_sprite.texture = load("res://assets/art/jade_boss_outlined.png")
-	boss_sprite.position = Vector3(0.0, 4.9, -4.65)
-	boss_sprite.pixel_size = 0.024
-	boss_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	boss_sprite.shaded = false
-	boss_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	add_child(boss_sprite)
-	var float_tween := create_tween().set_loops()
-	float_tween.tween_property(boss_sprite, "position:y", 5.12, 1.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	float_tween.tween_property(boss_sprite, "position:y", 4.9, 1.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	var ground := MeshInstance3D.new()
-	ground.name = "GroundPlane"
-	var ground_mesh := BoxMesh.new()
-	ground_mesh.size = Vector3(10.2, 0.28, 10.2)
-	ground.mesh = ground_mesh
-	ground.position.y = -0.17
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#51493e")
-	material.roughness = 1.0
-	ground.material_override = material
-	add_child(ground)
-	minefield_root = Node3D.new()
-	minefield_root.name = "MinefieldRoot"
-	add_child(minefield_root)
-	effects_root = Node3D.new()
-	effects_root.name = "EffectsRoot"
-	add_child(effects_root)
-
-func _build_hud() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 10
-	layer.name = "BattleHUD"
-	add_child(layer)
-	var boss_panel := PanelContainer.new()
-	boss_panel.position = Vector2(38, 26)
-	boss_panel.size = Vector2(824, 112)
-	boss_panel.add_theme_stylebox_override("panel", _panel_style(Color("#171615e8"), Color("#d6aa5b"), 3, 18))
-	layer.add_child(boss_panel)
-	var boss_box := VBoxContainer.new()
-	boss_box.add_theme_constant_override("separation", 4)
-	boss_panel.add_child(boss_box)
-	var boss_title := Label.new()
-	boss_title.text = "☠  玉 面 王  BOSS"
-	boss_title.add_theme_font_size_override("font_size", 27)
-	boss_title.modulate = Color("#ff6a5f")
-	boss_box.add_child(boss_title)
-	boss_health_bar = ProgressBar.new()
-	boss_health_bar.max_value = MinefieldModel.BOSS_MAX_HP
-	boss_health_bar.show_percentage = false
-	boss_health_bar.custom_minimum_size.y = 30
-	boss_health_bar.add_theme_stylebox_override("background", _flat_style(Color("#201b1b"), 10))
-	boss_health_bar.add_theme_stylebox_override("fill", _flat_style(Color("#c83e3e"), 10))
-	boss_box.add_child(boss_health_bar)
-	boss_health_label = Label.new()
-	boss_health_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	boss_health_label.add_theme_font_size_override("font_size", 18)
-	boss_box.add_child(boss_health_label)
-
-	var dig_badge := PanelContainer.new()
-	dig_badge.position = Vector2(52, 900)
-	dig_badge.size = Vector2(330, 64)
-	dig_badge.add_theme_stylebox_override("panel", _panel_style(Color("#211d19e8"), Color("#d7b873"), 2, 14))
-	layer.add_child(dig_badge)
-	digs_label = Label.new()
-	digs_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	digs_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	digs_label.add_theme_font_size_override("font_size", 24)
-	dig_badge.add_child(digs_label)
-
-	status_label = Label.new()
-	status_label.position = Vector2(400, 902)
-	status_label.size = Vector2(450, 62)
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.add_theme_font_size_override("font_size", 19)
-	layer.add_child(status_label)
-
-	var tray := PanelContainer.new()
-	tray.position = Vector2(28, 978)
-	tray.size = Vector2(844, 188)
-	tray.add_theme_stylebox_override("panel", _panel_style(Color("#d8c7a5f2"), Color("#312a23"), 5, 18))
-	layer.add_child(tray)
-	var tray_box := VBoxContainer.new()
-	tray_box.add_theme_constant_override("separation", 8)
-	tray.add_child(tray_box)
-	var tray_title := Label.new()
-	tray_title.text = "本局发现的道具"
-	tray_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tray_title.modulate = Color("#342c25")
-	tray_title.add_theme_font_size_override("font_size", 21)
-	tray_box.add_child(tray_title)
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 7)
-	tray_box.add_child(grid)
-	for buried_type in ITEM_ORDER:
-		var label := Label.new()
-		label.custom_minimum_size = Vector2(190, 42)
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.modulate = Color("#2c2823")
-		label.add_theme_font_size_override("font_size", 17)
-		grid.add_child(label)
-		item_labels[buried_type] = label
-
-func _on_resolution_event(event: Dictionary) -> void:
-	await _play_resolution_event(event)
-	event_bus.complete_current()
-
-func _play_resolution_event(event: Dictionary) -> void:
-	var kind: StringName = event.kind
-	var payload: Dictionary = event.payload
+func _play_effect(kind: StringName, origin: Vector2i, target: Vector2i) -> void:
 	match kind:
-		&"dig_batch", &"detector_batch", &"drone_dig":
-			await _play_batch(payload.origin, payload.coords)
-		&"item_reveal":
-			var view: CellView = cell_views.get(payload.coord)
-			if view: await view.play_flip(0.0, 0.1)
-		&"detector": await _play_detector_pulse(payload.coord)
-		&"drone": await _play_drone_flight(payload.coord, payload.target)
-		&"mine": await _play_attack(payload.coord)
-		_: await get_tree().process_frame
+		&"player_hit":
+			await _play_burst(_cell_effect_position(origin), Color("#ff5d4f"))
+			_spawn_float_text("-1 HP", Vector2(390, 1010), Color("#ff6b64"))
+		&"boss_hit":
+			await _play_icon_flight(preload("res://assets/art/items/bomb.png"), _cell_effect_position(origin), Vector2(680, 150), Color("#ffd463"))
+			_spawn_float_text("Boss -700", Vector2(610, 190), Color("#ffd463"))
+		&"detector":
+			await _play_detector_scan(origin)
+		&"drone":
+			await _play_icon_flight(preload("res://assets/art/items/drone.png"), _cell_effect_position(origin), _cell_effect_position(target), Color("#b89cff"))
+		_:
+			await get_tree().process_frame
 
-func _play_batch(origin: Vector2i, coords: Array) -> void:
-	var max_delay := 0.0
-	for value in coords:
-		var coord: Vector2i = value
-		var distance: int = absi(coord.x - origin.x) + absi(coord.y - origin.y)
-		var delay: float = minf(distance * 0.03, 0.12)
-		max_delay = maxf(max_delay, delay)
-		var view: CellView = cell_views.get(coord)
-		if view: view.play_flip(delay, 0.1)
-	await get_tree().create_timer(max_delay + 0.12).timeout
-
-func _play_attack(coord: Vector2i) -> void:
-	var color := Color("#29272c")
-	var projectile := _make_particle(color, 0.22)
-	projectile.position = _cell_world_position(coord) + Vector3.UP * 0.5
-	effects_root.add_child(projectile)
-	var target := boss_sprite.global_position + Vector3(0.0, 0.2, 0.25)
+func _play_icon_flight(texture: Texture2D, from: Vector2, to: Vector2, color: Color) -> void:
+	var icon := TextureRect.new()
+	icon.texture = texture
+	icon.position = from - Vector2(24, 24)
+	icon.size = Vector2(48, 48)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	effects_layer.add_child(icon)
 	var tween := create_tween()
 	tween.set_parallel(true)
-	tween.tween_property(projectile, "position", target, 0.48).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-	tween.tween_property(projectile, "scale", Vector3(1.8, 1.8, 1.8), 0.48)
+	tween.tween_property(icon, "position", to - Vector2(24, 24), 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(icon, "scale", Vector2(1.25, 1.25), 0.24)
 	await tween.finished
-	projectile.queue_free()
-	await _play_boss_hit(color)
+	icon.queue_free()
+	await _play_burst(to, color)
 
-func _play_boss_hit(color: Color) -> void:
-	var origin := boss_sprite.global_position + Vector3(0.0, 0.2, 0.25)
-	boss_sprite.modulate = Color.WHITE
-	boss_sprite.position.x = 0.0
-	boss_sprite.scale = Vector3.ONE
-	var hit_tween := create_tween()
-	hit_tween.tween_property(boss_sprite, "modulate", Color("#ff655f"), 0.055)
-	hit_tween.parallel().tween_property(boss_sprite, "position:x", -0.22, 0.055)
-	hit_tween.parallel().tween_property(boss_sprite, "scale", Vector3(1.1, 0.9, 1.0), 0.055)
-	hit_tween.tween_property(boss_sprite, "position:x", 0.2, 0.065)
-	hit_tween.tween_property(boss_sprite, "position:x", -0.1, 0.055)
-	hit_tween.tween_property(boss_sprite, "position:x", 0.0, 0.06)
-	hit_tween.parallel().tween_property(boss_sprite, "scale", Vector3.ONE, 0.1).set_trans(Tween.TRANS_BACK)
-	hit_tween.parallel().tween_property(boss_sprite, "modulate", Color.WHITE, 0.1)
-	for i in 16:
-		var mote := _make_particle(color, 0.1)
-		mote.position = origin
-		effects_root.add_child(mote)
-		var angle := TAU * i / 16.0
-		var target := origin + Vector3(cos(angle), sin(angle), sin(angle * 2.0)) * 1.2
-		var tween := create_tween()
-		tween.set_parallel(true)
-		tween.tween_property(mote, "position", target, 0.3)
-		tween.tween_property(mote, "scale", Vector3.ZERO, 0.3)
-		tween.finished.connect(mote.queue_free)
-	await hit_tween.finished
-	await get_tree().create_timer(0.08).timeout
-
-func _play_detector_pulse(coord: Vector2i) -> void:
-	var pulse := _make_particle(Color("#58c7ff80"), 0.45)
-	pulse.position = _cell_world_position(coord) + Vector3.UP * 0.22
-	pulse.scale = Vector3(0.15, 0.08, 0.15)
-	effects_root.add_child(pulse)
+func _play_detector_scan(coord: Vector2i) -> void:
+	var center := _cell_effect_position(coord)
+	var scan := Panel.new()
+	scan.position = center - Vector2(106, 106)
+	scan.size = Vector2(212, 212)
+	scan.pivot_offset = scan.size * 0.5
+	scan.scale = Vector2(0.12, 0.12)
+	scan.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#52d9ff38")
+	style.border_color = Color("#8cecff")
+	style.set_border_width_all(4)
+	style.set_corner_radius_all(16)
+	scan.add_theme_stylebox_override("panel", style)
+	effects_layer.add_child(scan)
 	var tween := create_tween()
-	tween.tween_property(pulse, "scale", Vector3(5.0, 0.12, 5.0), 0.42)
+	tween.set_parallel(true)
+	tween.tween_property(scan, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(scan, "modulate:a", 0.0, 0.28).set_delay(0.12)
 	await tween.finished
-	pulse.queue_free()
+	scan.queue_free()
 
-func _play_drone_flight(from: Vector2i, target: Vector2i) -> void:
-	var start := _cell_world_position(from) + Vector3.UP * 0.65
-	var finish := _cell_world_position(target) + Vector3.UP * 0.35
-	for i in 7:
-		var mote := _make_particle(Color("#b99cff"), 0.09)
-		mote.position = start
-		effects_root.add_child(mote)
-		var tween := create_tween()
-		tween.tween_interval(i * 0.03)
-		tween.tween_property(mote, "position", finish, 0.3)
-		tween.finished.connect(mote.queue_free)
-	await get_tree().create_timer(0.52).timeout
+func _play_burst(position: Vector2, color: Color) -> void:
+	var burst := Label.new()
+	burst.text = "✦"
+	burst.position = position - Vector2(18, 24)
+	burst.add_theme_font_size_override("font_size", 42)
+	burst.add_theme_color_override("font_color", color)
+	burst.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	effects_layer.add_child(burst)
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(burst, "scale", Vector2(1.8, 1.8), 0.16).set_trans(Tween.TRANS_BACK)
+	tween.tween_property(burst, "modulate:a", 0.0, 0.16)
+	await tween.finished
+	burst.queue_free()
 
-func _cell_world_position(coord: Vector2i) -> Vector3:
-	var view: CellView = cell_views.get(coord)
-	return view.global_position if view else Vector3.ZERO
+func _spawn_float_text(text: String, position: Vector2, color: Color) -> void:
+	var effect := Label.new()
+	effect.text = text
+	effect.position = position
+	effect.add_theme_font_size_override("font_size", 24)
+	effect.add_theme_color_override("font_color", color)
+	effect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	effects_layer.add_child(effect)
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(effect, "position:y", position.y - 46.0, 0.55).set_trans(Tween.TRANS_SINE)
+	tween.tween_property(effect, "modulate:a", 0.0, 0.55)
+	tween.finished.connect(effect.queue_free)
 
-func _make_particle(color: Color, radius: float) -> MeshInstance3D:
-	var particle := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = radius
-	sphere.height = radius * 2.0
-	particle.mesh = sphere
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.emission_enabled = true
-	material.emission = Color(color.r, color.g, color.b)
-	material.emission_energy_multiplier = 2.4
-	if color.a < 1.0: material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	particle.material_override = material
-	return particle
+func _cell_effect_position(coord: Vector2i) -> Vector2:
+	var view: Control = cell_views.get(coord)
+	return view.global_position + view.size * 0.5 if view else Vector2.ZERO
 
-func _panel_style(color: Color, border: Color, width: int, radius: int) -> StyleBoxFlat:
-	var style := _flat_style(color, radius)
-	style.border_color = border
-	style.set_border_width_all(width)
-	style.content_margin_left = 18
-	style.content_margin_right = 18
-	style.content_margin_top = 10
-	style.content_margin_bottom = 10
-	return style
+func _compact_health_bar(color: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(130, 14)
+	bar.add_theme_stylebox_override("background", _flat_style(Color("#2a2625")))
+	bar.add_theme_stylebox_override("fill", _flat_style(color))
+	return bar
 
-func _flat_style(color: Color, radius: int) -> StyleBoxFlat:
+func _health_title(text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.modulate = Color("#f4d89a")
+	label.add_theme_font_size_override("font_size", 16)
+	return label
+
+func _health_value() -> Label:
+	var label := Label.new()
+	label.modulate = Color("#f4d89a")
+	label.add_theme_font_size_override("font_size", 15)
+	return label
+
+func _flat_style(color: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
-	style.set_corner_radius_all(radius)
+	style.set_corner_radius_all(12)
 	return style

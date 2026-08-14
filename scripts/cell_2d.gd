@@ -18,7 +18,6 @@ const NUMBER_COLORS := [Color("#e8e3d8"), Color("#1769d1"), Color("#18833d"), Co
 const FLAG_TEXTURE := preload("res://assets/art/items/flag.svg")
 const ITEM_TEXTURES := {
 	MinefieldModel.BuriedType.MINE: preload("res://assets/art/items/bomb.png"),
-	MinefieldModel.BuriedType.DISGUISED_MINE: preload("res://assets/art/items/drill.png"),
 	MinefieldModel.BuriedType.MOVING_MINE: preload("res://assets/art/items/rocket.png"),
 	MinefieldModel.BuriedType.DETECTOR: preload("res://assets/art/items/detector.png"),
 	MinefieldModel.BuriedType.DRONE: preload("res://assets/art/items/drone.png"),
@@ -58,9 +57,9 @@ func refresh(cell: Dictionary, highlighted: bool, game_over: bool) -> void:
 		style.bg_color = Color("#ead7a7")
 		var buried_type: MinefieldModel.BuriedType = cell.buried_type
 		if buried_type == MinefieldModel.BuriedType.NONE:
-			var displayed: int = cell.display_adjacent
-			text = "?" if cell.corrupted else str(displayed) if displayed > 0 else ""
-			font_color = Color("#6e3fa0") if cell.corrupted else NUMBER_COLORS[mini(displayed, NUMBER_COLORS.size() - 1)] if displayed > 0 else Color("#514634")
+			var displayed: int = cell.adjacent_buried
+			text = str(displayed) if displayed > 0 else ""
+			font_color = NUMBER_COLORS[mini(displayed, NUMBER_COLORS.size() - 1)] if displayed > 0 else Color("#514634")
 		else:
 			text = ""
 			_icon.texture = ITEM_TEXTURES[buried_type]

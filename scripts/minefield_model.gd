@@ -7,20 +7,18 @@ signal effect_triggered(kind: StringName, origin: Vector2i, target: Vector2i)
 signal reveal_sequence_requested(coords: Array[Vector2i])
 
 enum GameState { READY, PLAYING, WON, LOST }
-enum BuriedType { NONE, MINE, DISGUISED_MINE, MOVING_MINE, DETECTOR, DRONE }
+enum BuriedType { NONE, MINE, MOVING_MINE, DETECTOR, DRONE }
 
 const BOSS_MAX_HP := 5000
 const PLAYER_MAX_HP := 3
 const ITEM_COUNTS := {
 	BuriedType.MINE: 6,
-	BuriedType.DISGUISED_MINE: 2,
 	BuriedType.MOVING_MINE: 2,
 	BuriedType.DETECTOR: 2,
 	BuriedType.DRONE: 2,
 }
 const ITEM_DAMAGE := {
 	BuriedType.MINE: 700,
-	BuriedType.DISGUISED_MINE: 700,
 	BuriedType.MOVING_MINE: 700,
 }
 
@@ -61,7 +59,7 @@ func _reset_round() -> void:
 		found_items[buried_type] = 0
 	cells.clear()
 	for index in width * height:
-		cells.append({"buried_type": BuriedType.NONE, "revealed": false, "flagged": false, "detonated": false, "adjacent_buried": 0, "display_adjacent": 0, "corrupted": false})
+		cells.append({"buried_type": BuriedType.NONE, "revealed": false, "flagged": false, "detonated": false, "adjacent_buried": 0})
 	_place_items()
 	_calculate_adjacent_buried_counts()
 
@@ -113,7 +111,7 @@ func inspect_cell(coord: Vector2i) -> Array[Vector2i]:
 	if not is_valid(coord) or not cell_at(coord).revealed:
 		return []
 	var cell := cell_at(coord)
-	if cell.buried_type != BuriedType.NONE or cell.adjacent_buried <= 0 or cell.corrupted:
+	if cell.buried_type != BuriedType.NONE or cell.adjacent_buried <= 0:
 		return []
 	var candidates: Array[Vector2i] = []
 	var marked := 0
@@ -123,7 +121,7 @@ func inspect_cell(coord: Vector2i) -> Array[Vector2i]:
 			marked += 1
 		elif not nearby.revealed:
 			candidates.append(neighbor)
-	var needed: int = cell.display_adjacent - marked
+	var needed: int = cell.adjacent_buried - marked
 	if needed > 0 and needed == candidates.size():
 		for candidate in candidates:
 			flag_cell(candidate, false)
@@ -224,17 +222,12 @@ func _calculate_adjacent_buried_counts() -> void:
 		for x in width:
 			var coord := Vector2i(x, y)
 			var mines := 0
-			var disguise_nearby := false
 			for neighbor in _neighbors(coord):
 				var buried_type: BuriedType = cell_at(neighbor).buried_type
 				if _is_mine(buried_type):
 					mines += 1
-				if buried_type == BuriedType.DISGUISED_MINE:
-					disguise_nearby = true
 			var cell := cell_at(coord)
 			cell.adjacent_buried = mines
-			cell.corrupted = disguise_nearby
-			cell.display_adjacent = mines + (1 if disguise_nearby and mines < 8 else -1 if disguise_nearby else 0)
 
 func _place_items() -> void:
 	var candidates: Array[Vector2i] = []
@@ -252,7 +245,7 @@ func _can_act(coord: Vector2i) -> bool:
 	return is_valid(coord) and state != GameState.WON and state != GameState.LOST and not cell_at(coord).revealed
 
 func _is_mine(buried_type: BuriedType) -> bool:
-	return buried_type == BuriedType.MINE or buried_type == BuriedType.DISGUISED_MINE or buried_type == BuriedType.MOVING_MINE
+	return buried_type == BuriedType.MINE or buried_type == BuriedType.MOVING_MINE
 
 func _neighbors(coord: Vector2i) -> Array[Vector2i]:
 	return _area(coord, 1, true)
@@ -294,7 +287,6 @@ func _shuffle(values: Array[Vector2i]) -> void:
 func _item_name(buried_type: BuriedType) -> String:
 	match buried_type:
 		BuriedType.MINE: return "普通雷"
-		BuriedType.DISGUISED_MINE: return "伪装雷"
 		BuriedType.MOVING_MINE: return "移动雷"
 		_: return "雷"
 

@@ -3,26 +3,24 @@ extends SceneTree
 var failures := 0
 
 func _init() -> void:
-	_test_distribution_has_five_types()
+	_test_distribution_has_four_types()
 	_test_left_click_mine_hurts_player()
 	_test_right_click_mine_hurts_boss()
 	_test_safe_flag_does_not_hurt_boss()
-	_test_disguised_mine_corrupts_numbers()
 	_test_moving_mine_updates_numbers()
 	_test_revealed_tools_auto_activate()
 	_test_consumed_reveal_sequence_does_not_replay()
-	_test_unknown_cell_cannot_chord()
 	_test_unique_chord_auto_flags()
 	_test_event_bus_order()
 	if failures == 0:
-		print("PASS: 2D minesweeper rules 11/11")
+		print("PASS: 2D minesweeper rules 9/9")
 	else:
 		push_error("FAIL: %d assertions" % failures)
 	quit(failures)
 
-func _test_distribution_has_five_types() -> void:
+func _test_distribution_has_four_types() -> void:
 	var model := _new_model(101)
-	_assert(MinefieldModel.ITEM_COUNTS.size() == 5, "exactly five buried types")
+	_assert(MinefieldModel.ITEM_COUNTS.size() == 4, "exactly four buried types")
 	for buried_type in MinefieldModel.ITEM_COUNTS:
 		_assert(_count_type(model, buried_type) == MinefieldModel.ITEM_COUNTS[buried_type], "configured item count")
 
@@ -45,13 +43,6 @@ func _test_safe_flag_does_not_hurt_boss() -> void:
 	var model := _empty_model(104)
 	model.flag_cell(Vector2i(4, 4))
 	_assert(model.boss_hp == MinefieldModel.BOSS_MAX_HP, "safe flag does not hurt boss")
-
-func _test_disguised_mine_corrupts_numbers() -> void:
-	var model := _empty_model(105)
-	model.cell_at(Vector2i(4, 4)).buried_type = MinefieldModel.BuriedType.DISGUISED_MINE
-	model._calculate_adjacent_buried_counts()
-	var neighbor := model.cell_at(Vector2i(4, 5))
-	_assert(neighbor.corrupted and neighbor.display_adjacent != neighbor.adjacent_buried, "disguised mine corrupts nearby number")
 
 func _test_moving_mine_updates_numbers() -> void:
 	var model := _empty_model(106)
@@ -80,21 +71,10 @@ func _test_consumed_reveal_sequence_does_not_replay() -> void:
 	model.inspect_cell(Vector2i(4, 4))
 	_assert(counter.value == 1, "number refresh does not replay old reveal animation")
 
-func _test_unknown_cell_cannot_chord() -> void:
-	var model := _empty_model(109)
-	model.cell_at(Vector2i(4, 4)).revealed = true
-	model.cell_at(Vector2i(4, 4)).adjacent_buried = 1
-	model.cell_at(Vector2i(4, 4)).display_adjacent = 2
-	model.cell_at(Vector2i(4, 4)).corrupted = true
-	model.cell_at(Vector2i(5, 4)).buried_type = MinefieldModel.BuriedType.MINE
-	var candidates := model.inspect_cell(Vector2i(4, 4))
-	_assert(candidates.is_empty() and not model.cell_at(Vector2i(5, 4)).flagged, "unknown cells cannot run chord inference")
-
 func _test_unique_chord_auto_flags() -> void:
 	var model := _empty_model(110)
 	model.cell_at(Vector2i(4, 4)).revealed = true
 	model.cell_at(Vector2i(4, 4)).adjacent_buried = 1
-	model.cell_at(Vector2i(4, 4)).display_adjacent = 1
 	for neighbor in model._neighbors(Vector2i(4, 4)):
 		model.cell_at(neighbor).revealed = true
 	model.cell_at(Vector2i(5, 4)).revealed = false
